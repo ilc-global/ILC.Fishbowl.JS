@@ -1023,6 +1023,144 @@ tr:last-child td { border-bottom: none; }
         });
     });
 
+    // ── Plugin info (CloudPages builds with savePluginInfoAsync) ───
+    // Attached and removed like SERVER_TIME_BRIDGE.
+
+    // Inputs and messages from the plugin's own PluginInfoStoreTest.java.
+    function infoRow(over) {
+        var r = { table: "WO", recordId: 812, channel: "qc:final", info: { passed: true } };
+        Object.keys(over || {}).forEach(function (k) { r[k] = over[k]; });
+        return r;
+    }
+    var BAD_ROWS = [
+        [infoRow({ table: "wo" }), 'Unknown table "wo" (names are case-sensitive)'],
+        [infoRow({ table: "" }), 'Unknown table "" (names are case-sensitive)'],
+        [infoRow({ table: null }), "table is required"],
+        [infoRow({ channel: "  " }), "channel can't be blank"],
+        [infoRow({ channel: undefined }), "channel is required"],
+        [infoRow({ channel: 5 }), "channel must be text"],
+        [infoRow({ channel: "qc:" + new Array(254).join("x") }), "channel is longer than 255 characters"],
+        [infoRow({ recordId: undefined }), "recordId is required"],
+        [infoRow({ recordId: -1 }), "recordId must be 1 or more"],
+        [infoRow({ recordId: 1.5 }), "recordId must be a whole number"],
+        [infoRow({ recordId: true }), "recordId must be a whole number"],
+        [infoRow({ recordId: 3000000000 }), "recordId must be a whole number"],
+        [infoRow({ group: "a" }), "group must be a whole number"],
+        [infoRow({ plugin: "Other" }), 'Unknown field "plugin"'],
+        [infoRow({ info: null }), "info is required"],
+        [infoRow({ info: undefined }), "info is required"],
+        [[], "No rows to save"],
+        [null, "Nothing was sent"],
+        ["WO", "Expected an object with table, recordId and channel"],
+        [[infoRow(), infoRow({ table: "X" })], 'Row 2: Unknown table "X" (names are case-sensitive)'],
+        [infoRow({ channel: "other:final" }), 'channel "other:final" must start with "qc:" and a name'],
+        [infoRow({ channel: "qc:" }), 'channel "qc:" must start with "qc:" and a name']
+    ];
+    function rejects(promise, message, name) {
+        return promise.then(function () { throw new Error("should have rejected: " + message); }, function (e) {
+            assertEqual(e.name, name || "ApiError");
+            if (message) assertEqual(e.message, message);
+            return e;
+        });
+    }
+    function refusesAll(rows) {
+        return rows.reduce(function (p, c) {
+            return p.then(function () { return rejects(FB.savePluginInfoAsync(c[0]), c[1]); });
+        }, Promise.resolve()).then(function () { return rows.length + " refused"; });
+    }
+
+    function withPluginInfo(answer, fn) {
+        var calls = [];
+        var names = ["savePluginInfoAsync", "getPluginInfoAsync", "deletePluginInfoAsync"];
+        names.forEach(function (n) {
+            window.fb_client[n] = function (json, cb) {
+                calls.push([n, JSON.parse(json)]);
+                var result = answer(n, JSON.parse(json), calls.length);
+                setTimeout(function () { window[cb](result); }, 0);
+            };
+        });
+        FB.configure({ pageSlug: "qc" });
+        function cleanup() { names.forEach(function (n) { delete window.fb_client[n]; }); FB.configure({ pageSlug: null }); }
+        return Promise.resolve().then(function () { return fn(calls); })
+            .then(function (v) { cleanup(); return v; }, function (e) { cleanup(); throw e; });
+    }
+    function infoOk() { return { is_error: false }; }
+    function manyRows(n) {
+        var rows = [];
+        for (var i = 1; i <= n; i++) rows.push(infoRow({ recordId: i }));
+        return rows;
+    }
+
+    testAsync("Plugin info on an older build rejects with PlatformError", function () {
+        assertEqual(FB.hasPluginInfo, false);
+        assertEqual(FB.listMethods().filter(function (m) { return /plugin info support/.test(m); }).length, 3);
+        return rejects(FB.savePluginInfoAsync(infoRow()), null, "PlatformError");
+    });
+
+    testAsync("FB.savePluginInfoAsync() never sends a refused row", function () {
+        return withPluginInfo(infoOk, function (calls) {
+            assertEqual(FB.hasPluginInfo, true);
+            return refusesAll(BAD_ROWS).then(function () { assertEqual(calls.length, 0); });
+        });
+    });
+
+    testAsync("FB.savePluginInfoAsync() checks row 700 before sending row 1", function () {
+        return withPluginInfo(infoOk, function (calls) {
+            var rows = manyRows(700);
+            rows[699].table = "part";
+            return rejects(FB.savePluginInfoAsync(rows), 'Row 700: Unknown table "part" (names are case-sensitive)')
+                .then(function () { assertEqual(calls.length, 0); });
+        });
+    });
+
+    testAsync("FB.savePluginInfoAsync() sends batches of 500 in order", function () {
+        return withPluginInfo(infoOk, function (calls) {
+            return FB.savePluginInfoAsync(manyRows(1001)).then(function (ok) {
+                assertEqual(ok, true);
+                assertEqual(calls.map(function (c) { return c[1].length; }), [500, 500, 1]);
+                assertEqual(calls[1][1][0], { table: "WO", recordId: 501, group: 0, channel: "qc:final", info: { passed: true } });
+            });
+        });
+    });
+
+    testAsync("FB.savePluginInfoAsync() stops at a failed batch and says what was saved", function () {
+        return withPluginInfo(function (n, rows, count) {
+            return count === 2 ? { is_error: true, error_msg: "Row 3: no such record" } : infoOk();
+        }, function (calls) {
+            return rejects(FB.savePluginInfoAsync(manyRows(1200)),
+                "Row 503: no such record (the first 500 of 1200 rows were saved)").then(function (e) {
+                assertEqual(e.savedCount, 500);
+                assertEqual(calls.length, 2, "third batch not sent");
+            });
+        });
+    });
+
+    testAsync("FB.savePluginInfoAsync() rejects an answer that isn't a success", function () {
+        return withPluginInfo(function () { return undefined; }, function () {
+            return rejects(FB.savePluginInfoAsync(infoRow()));
+        });
+    });
+
+    testAsync("FB.getPluginInfoAsync() returns only this page's rows", function () {
+        return withPluginInfo(function () {
+            return { is_error: false, rows: [infoRow(), infoRow({ channel: "QC:b" }), infoRow({ channel: "qcx:c" }), infoRow({ channel: "other:d" })] };
+        }, function (calls) {
+            return FB.getPluginInfoAsync({ table: "WO", recordId: 812 }).then(function (rows) {
+                assertEqual(rows.map(function (r) { return r.channel; }), ["qc:final", "QC:b"]);
+                assertEqual(calls[0][1], { table: "WO", recordId: 812 }, "no group or channel added");
+            });
+        });
+    });
+
+    testAsync("FB.deletePluginInfoAsync() sends a full key", function () {
+        return withPluginInfo(infoOk, function (calls) {
+            return FB.deletePluginInfoAsync({ table: "WO", recordId: 812, channel: " qc:final " }).then(function (ok) {
+                assertEqual(ok, true);
+                assertEqual(calls[0], ["deletePluginInfoAsync", { table: "WO", recordId: 812, group: 0, channel: "qc:final" }]);
+            });
+        });
+    });
+
     // ── Run async tests sequentially ──────────────────────────────
     function runAsyncTests(idx) {
         if (idx >= asyncTests.length) {

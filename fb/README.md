@@ -108,6 +108,7 @@ Call `FB.configure(opts)` before any data methods. All options are optional.
 | `progressElement` | `string` | `'#fb-progress'` | CSS selector for the progress bar element |
 | `onPlatformOnly` | `string` | `'warn'` | Behavior for JXBrowser-only methods: `'warn'`, `'silent'`, or `'throw'` |
 | `requestTimeout` | `number` | `30000` | Timeout in ms for WebAdapter HTTP requests |
+| `pageSlug` | `string\|null` | `null` | This page's name, e.g. `'qc-checklists'`. Required by the [plugin info](#plugin-info) methods |
 | `serverTimeZone` | `string\|null` | `null` | IANA zone that `getServer*` report outside JXBrowser (web/demo); `null` = browser zone |
 
 ## API Reference
@@ -123,6 +124,7 @@ Call `FB.configure(opts)` before any data methods. All options are optional.
 | `FB.isDemo` | `boolean` | `true` if running in demo mode |
 | `FB.bridgeVersion` | `string\|null` | Bridge version: `'2024'`, `'2025'`, or `null` |
 | `FB.hasServerTime` | `boolean` | `true` when the CloudPages build has server time support (`getServerNow`, raw queries) |
+| `FB.hasPluginInfo` | `boolean` | `true` in demo mode, and when the CloudPages build has the [plugin info](#plugin-info) methods |
 
 ### Data Operations
 
@@ -174,6 +176,40 @@ All have async variants (e.g. `getCompanyNameAsync()`, `getUsernameAsync()`).
 | `deletePluginData(group)` | JXB | All | Delete all data for a group |
 
 All have async variants (`getPluginDataAsync`, `savePluginDataAsync`, `deletePluginDataAsync`).
+
+### Plugin Info
+
+JSON kept against one Fishbowl record, such as a work order or a part (the `plugininfo` table). Use plugin data for page settings, and plugin info for data that belongs to a record.
+
+```js
+FB.configure({ pageSlug: 'qc-checklists' });
+
+await FB.savePluginInfoAsync({ table: 'WO', recordId: 812, channel: 'qc-checklists:final', info: { passed: true } });
+const rows = await FB.getPluginInfoAsync({ table: 'WO', recordId: 812 });
+// [{ table: 'WO', recordId: 812, group: 0, channel: 'qc-checklists:final', info: { passed: true } }]
+await FB.deletePluginInfoAsync({ table: 'WO', recordId: 812, channel: 'qc-checklists:final' });
+```
+
+| Method | Platform | Returns |
+|---|---|---|
+| `savePluginInfoAsync(rows)` | JXB, Demo | `true`. Takes one row or an array |
+| `getPluginInfoAsync(filter)` | JXB, Demo | Array of this page's rows. Only `table` is required |
+| `deletePluginInfoAsync(filter)` | JXB, Demo | `true`, also when the row doesn't exist. Needs `table`, `recordId` and `channel` |
+
+| Field | Rule |
+|---|---|
+| `table` | Fishbowl's table name, case-sensitive: `WO`, `SO`, `SOItem`, `PO`, `Part`, `Product`, `Vendor`, `Customer`, `Ship` and so on |
+| `recordId` | Whole number, 1 or more |
+| `channel` | Your name for the data, up to 255 characters. Must start with `pageSlug` and a colon. Upper and lower case count as the same |
+| `group` | Whole number. `0` for a save or delete that leaves it out; a read without it returns every group |
+| `info` | Any JSON except `null`. Saves only |
+
+- **Support:** check `FB.hasPluginInfo` first. On an older CloudPages build, on the web and in BI Script, the methods reject with `PlatformError`.
+- **Refusals:** a bad row rejects with `ApiError`, and nothing is sent. Field names not listed above are refused. Demo mode makes the same checks.
+- **Replacing:** a save replaces the row with the same table, record, group and channel. The last save wins.
+- **Large saves:** over 500 rows are sent in batches of 500, stopping at the first failure. Earlier batches stay saved, and `err.savedCount` says how many rows that is.
+- **Key order** inside `info` can change on the way back, so don't compare it as a JSON string.
+- **Other pages:** a read leaves out rows saved by other pages. Use SQL on `plugininfo` for those. The prefix prevents accidents and is not access control: any page can write any row with its own `pageSlug`.
 
 ### UI
 

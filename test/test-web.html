@@ -137,6 +137,13 @@ progress { width: 200px; }
         });
     });
 
+    test('FB.savePluginInfoAsync() rejects on web', function () {
+        assertEqual(FB.hasPluginInfo, false);
+        return FB.savePluginInfoAsync({}).then(function () { throw new Error('should have rejected'); }, function (e) {
+            assertEqual(e.name, 'PlatformError');
+        });
+    });
+
     test('FB.restApiAsync() returns response', function () {
         return FB.restApiAsync('GET', '/api/part').then(function (res) {
             assertEqual(res.http_code, '200');

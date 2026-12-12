@@ -315,6 +315,116 @@ progress { width: 200px; }
     });
 
     // ═══════════════════════════════════════════════════════════════
+    // Plugin Info (rows on a Fishbowl record)
+    // ═══════════════════════════════════════════════════════════════
+
+    // Inputs and messages from the plugin's own PluginInfoStoreTest.java.
+    function infoRow(over) {
+        var r = { table: "WO", recordId: 812, channel: "qc:final", info: { passed: true } };
+        Object.keys(over || {}).forEach(function (k) { r[k] = over[k]; });
+        return r;
+    }
+    var BAD_ROWS = [
+        [infoRow({ table: "wo" }), 'Unknown table "wo" (names are case-sensitive)'],
+        [infoRow({ table: "" }), 'Unknown table "" (names are case-sensitive)'],
+        [infoRow({ table: null }), "table is required"],
+        [infoRow({ channel: "  " }), "channel can't be blank"],
+        [infoRow({ channel: undefined }), "channel is required"],
+        [infoRow({ channel: 5 }), "channel must be text"],
+        [infoRow({ channel: "qc:" + new Array(254).join("x") }), "channel is longer than 255 characters"],
+        [infoRow({ recordId: undefined }), "recordId is required"],
+        [infoRow({ recordId: -1 }), "recordId must be 1 or more"],
+        [infoRow({ recordId: 1.5 }), "recordId must be a whole number"],
+        [infoRow({ recordId: true }), "recordId must be a whole number"],
+        [infoRow({ recordId: 3000000000 }), "recordId must be a whole number"],
+        [infoRow({ group: "a" }), "group must be a whole number"],
+        [infoRow({ plugin: "Other" }), 'Unknown field "plugin"'],
+        [infoRow({ info: null }), "info is required"],
+        [infoRow({ info: undefined }), "info is required"],
+        [[], "No rows to save"],
+        [null, "Nothing was sent"],
+        ["WO", "Expected an object with table, recordId and channel"],
+        [[infoRow(), infoRow({ table: "X" })], 'Row 2: Unknown table "X" (names are case-sensitive)'],
+        [infoRow({ channel: "other:final" }), 'channel "other:final" must start with "qc:" and a name'],
+        [infoRow({ channel: "qc:" }), 'channel "qc:" must start with "qc:" and a name']
+    ];
+    function rejects(promise, message, name) {
+        return promise.then(function () { throw new Error("should have rejected: " + message); }, function (e) {
+            assertEqual(e.name, name || "ApiError");
+            if (message) assertEqual(e.message, message);
+            return e;
+        });
+    }
+    function refusesAll(rows) {
+        return rows.reduce(function (p, c) {
+            return p.then(function () { return rejects(FB.savePluginInfoAsync(c[0]), c[1]); });
+        }, Promise.resolve()).then(function () { return rows.length + " refused"; });
+    }
+
+    test("FB.*PluginInfoAsync() reject until pageSlug is set", function () {
+        return rejects(FB.savePluginInfoAsync(infoRow())).then(function (e) {
+            assertTrue(/pageSlug/.test(e.message), e.message);
+            FB.configure({ pageSlug: "qc" });
+            Object.keys(localStorage).forEach(function (k) { if (k.indexOf("fb_demoinfo::") === 0) localStorage.removeItem(k); });
+            assertEqual(FB.hasPluginInfo, true);
+        });
+    });
+
+    test("FB.savePluginInfoAsync() refuses what the plugin refuses", function () {
+        return refusesAll(BAD_ROWS).then(function (n) {
+            return FB.getPluginInfoAsync({ table: "WO" }).then(function (rows) {
+                assertEqual(rows.length, 0, "nothing saved");
+                return n;
+            });
+        });
+    });
+
+    test("FB.getPluginInfoAsync() and deletePluginInfoAsync() refuse bad filters", function () {
+        return rejects(FB.getPluginInfoAsync({}), "table is required")
+            .then(function () { return rejects(FB.getPluginInfoAsync({ table: "WO", channel: "" }), "channel can't be blank"); })
+            .then(function () { return rejects(FB.getPluginInfoAsync({ table: "WO", info: 1 }), 'Unknown field "info"'); })
+            .then(function () { return rejects(FB.deletePluginInfoAsync({ table: "WO", channel: "qc:a" }), "recordId is required"); })
+            .then(function () { return rejects(FB.deletePluginInfoAsync({ table: "WO", recordId: 1 }), "channel is required"); })
+            .then(function () { return rejects(FB.deletePluginInfoAsync({ table: "WO", recordId: 1, channel: "other:a" })); })
+            .then(function () { return "6 refused"; });
+    });
+
+    test("Plugin info: save, replace, read and delete", function () {
+        return FB.savePluginInfoAsync([infoRow(), infoRow({ recordId: "813" }), infoRow({ group: 2 })]).then(function (ok) {
+            assertEqual(ok, true);
+            return FB.savePluginInfoAsync(infoRow({ channel: "QC:Final", info: { passed: false } }));
+        }).then(function () {
+            return FB.getPluginInfoAsync({ table: "WO", recordId: 812, group: 0, channel: "qc:FINAL" });
+        }).then(function (rows) {
+            assertEqual(rows.length, 1, "channel ignores case");
+            assertEqual(rows[0].info, { passed: false });
+            return FB.getPluginInfoAsync({ table: "WO", recordId: 812 });
+        }).then(function (rows) {
+            assertEqual(rows.length, 2, "every group");
+            return FB.getPluginInfoAsync({ table: "WO", recordId: 813 });
+        }).then(function (rows) {
+            assertEqual(rows[0].recordId, 813, "id comes back as a number");
+            return FB.deletePluginInfoAsync({ table: "WO", recordId: 812, channel: "qc:final" });
+        }).then(function (ok) {
+            assertEqual(ok, true);
+            return FB.deletePluginInfoAsync({ table: "WO", recordId: 99, channel: "qc:none" });
+        }).then(function (ok) {
+            assertEqual(ok, true, "deleting a missing row succeeds");
+            return FB.getPluginInfoAsync({ table: "WO" });
+        }).then(function (rows) {
+            assertEqual(rows.length, 2, "group 2 and WO 813 remain");
+        });
+    });
+
+    test("Plugin info: another page's rows are not returned", function () {
+        FB.configure({ pageSlug: "other" });
+        return FB.getPluginInfoAsync({ table: "WO" }).then(function (rows) {
+            FB.configure({ pageSlug: "qc" });
+            assertEqual(rows.length, 0);
+        });
+    });
+
+    // ═══════════════════════════════════════════════════════════════
     // UI Methods
     // ═══════════════════════════════════════════════════════════════
 

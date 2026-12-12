@@ -99,6 +99,7 @@
         progressElement: '#fb-progress',
         onPlatformOnly: 'warn',    // 'warn' | 'silent' | 'throw'
         requestTimeout: 30000,
+        pageSlug: null,            // this page's name; starts every FB.*PluginInfoAsync channel
         serverTimeZone: null       // IANA id for FB.getServer* outside JXBrowser (web/demo); null = browser zone
     };
 
@@ -310,6 +311,145 @@
                 el.setAttribute('data-progress', value);
             }
         } catch (e) { /* ignore */ }
+    }
+
+    // -- Plugin info checks ---------------------------------------------
+    //
+    // The same checks, in the same order and words, as PluginInfoStore.java in
+    // the CloudPages plugin. Fishbowl drops an unknown table or an empty
+    // channel from its row lookup instead of matching nothing, so a typo could
+    // overwrite or delete another record's row. They run here too so that demo
+    // mode refuses what the client refuses, and so that a bad row is found
+    // before the first batch of a large save is sent.
+
+    /** Rows per bridge call. The plugin refuses more. */
+    var PLUGIN_INFO_MAX_ROWS = 500;
+    var PLUGIN_INFO_MAX_CHANNEL = 255;
+
+    /** Fishbowl's RecordTypeConst table names: the same from 22.4.1 to 2026.11. */
+    var PLUGIN_INFO_TABLES = [
+        'AccountGroup', 'BOM', 'BOMInstructionItem', 'BOMItem', 'Carrier', 'Category', 'CategoryGroup',
+        'Company', 'Customer', 'InventoryLog', 'Location', 'LocationGroup', 'MO', 'MOItem',
+        'PO', 'POItem', 'POSTransaction', 'Part', 'PartCategory', 'PartCost', 'PartToTree',
+        'PartTree', 'Pick', 'PickItem', 'Post', 'PostPO', 'PostPOItem', 'PostSO',
+        'PostSOItem', 'PostXO', 'PostXOItem', 'Product', 'ProductToTree', 'ProductTree', 'RMA',
+        'RMAItem', 'Receipt', 'ReceiptItem', 'SO', 'SOItem', 'Ship', 'ShipItem',
+        'SysUser', 'Tag', 'UserGroup', 'UserToLG', 'Vendor', 'WO', 'WOInstruction',
+        'WOItem', 'WOPickDetail', 'XO', 'XOItem'
+    ];
+
+    /** A whole number in Java's int range, or text holding one. null when absent. */
+    function _pluginInfoInt(row, field) {
+        var v = row[field];
+        if (v === undefined || v === null) return null;
+        var n = NaN;
+        if (typeof v === 'number') n = v;
+        else if (typeof v === 'string' && /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(v.trim())) n = Number(v);
+        if (Math.floor(n) !== n || n > 2147483647 || n < -2147483648) {
+            throw new ApiError(field + ' must be a whole number');
+        }
+        return n;
+    }
+
+    /** The start of every channel this page owns, e.g. "qc-checklists:". */
+    function _pluginInfoPrefix() {
+        var slug = _config.pageSlug;
+        if (typeof slug !== 'string' || !/^[a-z0-9][a-z0-9_-]*$/i.test(slug)) {
+            throw new ApiError("Set FB.configure({ pageSlug: 'your-page' }) before using plugin info. " +
+                'A slug is letters, digits, - and _.');
+        }
+        return slug + ':';
+    }
+
+    /** Channel names ignore case in Fishbowl. */
+    function _pluginInfoOwns(prefix, channel) {
+        return String(channel).toLowerCase().indexOf(prefix.toLowerCase()) === 0;
+    }
+
+    /**
+     * Check one row or filter and return a clean copy of it.
+     * @param {*} row
+     * @param {string} prefix - From _pluginInfoPrefix().
+     * @param {string} op - 'save' | 'get' | 'delete'. Only a get may leave out recordId and channel.
+     * @returns {object}
+     */
+    function _pluginInfoRow(row, prefix, op) {
+        if (!row || typeof row !== 'object' || Array.isArray(row)) {
+            throw new ApiError('Expected an object with table, recordId and channel');
+        }
+        var full = op !== 'get';
+        var fields = ['table', 'recordId', 'group', 'channel'];
+        if (op === 'save') fields.push('info');
+        Object.keys(row).forEach(function (f) {
+            if (fields.indexOf(f) < 0) throw new ApiError('Unknown field "' + f + '"');
+        });
+
+        if (row.table === undefined || row.table === null) throw new ApiError('table is required');
+        if (PLUGIN_INFO_TABLES.indexOf(row.table) < 0) {
+            throw new ApiError('Unknown table "' + row.table + '" (names are case-sensitive)');
+        }
+        var out = { table: row.table };
+
+        var recordId = _pluginInfoInt(row, 'recordId');
+        if (recordId === null && full) throw new ApiError('recordId is required');
+        if (recordId !== null && recordId < 1) throw new ApiError('recordId must be 1 or more');
+        if (recordId !== null) out.recordId = recordId;
+
+        var group = _pluginInfoInt(row, 'group');
+        if (group === null && full) group = 0;
+        if (group !== null) out.group = group;
+
+        if (row.channel === undefined || row.channel === null) {
+            if (full) throw new ApiError('channel is required');
+        } else {
+            if (typeof row.channel !== 'string') throw new ApiError('channel must be text');
+            var channel = row.channel.trim();
+            if (!channel) throw new ApiError("channel can't be blank");
+            if (channel.length > PLUGIN_INFO_MAX_CHANNEL) {
+                throw new ApiError('channel is longer than ' + PLUGIN_INFO_MAX_CHANNEL + ' characters');
+            }
+            // Not in the plugin: every page shares this storage, and the prefix keeps them apart.
+            if (!_pluginInfoOwns(prefix, channel) || channel.length === prefix.length) {
+                throw new ApiError('channel "' + channel + '" must start with "' + prefix + '" and a name');
+            }
+            out.channel = channel;
+        }
+
+        if (op === 'save') {
+            if (row.info === undefined || row.info === null) throw new ApiError('info is required');
+            out.info = row.info;
+        }
+        return out;
+    }
+
+    /** What the bridge would receive: undefined fields gone, dates as text, and a copy the page can't change later. */
+    function _pluginInfoCopy(value) {
+        var json;
+        try { json = JSON.stringify(value); }
+        catch (e) { throw new ApiError('Not valid JSON: ' + e.message); }
+        if (json === undefined || json === 'null') throw new ApiError('Nothing was sent');
+        return JSON.parse(json);
+    }
+
+    /** One row or an array of rows. Every row is checked before any is returned. */
+    function _pluginInfoRows(rows) {
+        var prefix = _pluginInfoPrefix();
+        var list = _pluginInfoCopy(rows);
+        if (!Array.isArray(list)) list = [list];
+        if (!list.length) throw new ApiError('No rows to save');
+        return list.map(function (row, i) {
+            try { return _pluginInfoRow(row, prefix, 'save'); }
+            catch (e) {
+                throw list.length === 1 ? e : new ApiError('Row ' + (i + 1) + ': ' + e.message);
+            }
+        });
+    }
+
+    /** Reject anything but a clear success: a lost answer must not read as a saved row. */
+    function _pluginInfoAnswer(raw) {
+        var result = _parseAndCheck(raw, true);
+        if (!result || result.is_error !== false) throw new ApiError('Fishbowl could not complete the request');
+        return result;
     }
 
     // ═══════════════════════════════════════════════════════════════════
@@ -541,6 +681,30 @@
     /** @param {string} group  @returns {boolean} */
     JXBrowserAdapter.prototype.deletePluginData = function (group) {
         return !!this.client.deletePluginData(group);
+    };
+
+    // -- Plugin Info (JSON kept against a Fishbowl record) --
+
+    JXBrowserAdapter.prototype.hasPluginInfo = function () {
+        return _hasBridgeMethod(this.client, 'savePluginInfoAsync');
+    };
+
+    /** @param {string} json - Up to 500 rows.  @returns {Promise<object>} {is_error, error_msg} */
+    JXBrowserAdapter.prototype.savePluginInfoAsync = function (json) {
+        var client = this.client;
+        return _bridgeAsync(function (cb) { client.savePluginInfoAsync(json, cb); });
+    };
+
+    /** @param {string} json - Filter.  @returns {Promise<object>} {is_error, error_msg, rows} */
+    JXBrowserAdapter.prototype.getPluginInfoAsync = function (json) {
+        var client = this.client;
+        return _bridgeAsync(function (cb) { client.getPluginInfoAsync(json, cb); });
+    };
+
+    /** @param {string} json - Filter.  @returns {Promise<object>} {is_error, error_msg} */
+    JXBrowserAdapter.prototype.deletePluginInfoAsync = function (json) {
+        var client = this.client;
+        return _bridgeAsync(function (cb) { client.deletePluginInfoAsync(json, cb); });
     };
 
     // -- UI Operations --
@@ -1190,6 +1354,59 @@
         return Promise.resolve(true);
     };
 
+    // Plugin Info — localStorage, one entry per row. _infoStore holds only the
+    // rows localStorage would not take (blocked or full).
+    DemoAdapter.prototype._infoStore = {};
+
+    /** The row's key in Fishbowl. Channel names ignore case. */
+    function _demoInfoKey(r) {
+        return 'fb_demoinfo::' + [r.table, r.recordId, r.group, r.channel.toLowerCase()].join('::');
+    }
+
+    DemoAdapter.prototype.hasPluginInfo = function () { return true; };
+
+    DemoAdapter.prototype.savePluginInfoAsync = function (json) {
+        var store = this._infoStore;
+        JSON.parse(json).forEach(function (row) {
+            var key = _demoInfoKey(row);
+            var text = JSON.stringify(row);
+            try { localStorage.setItem(key, text); delete store[key]; }
+            catch (e) { store[key] = text; }
+        });
+        return Promise.resolve({ is_error: false });
+    };
+
+    DemoAdapter.prototype.getPluginInfoAsync = function (json) {
+        var f = JSON.parse(json);
+        var found = {};
+        try {
+            for (var i = 0; i < localStorage.length; i++) {
+                var k = localStorage.key(i);
+                if (k.indexOf('fb_demoinfo::') === 0) found[k] = localStorage.getItem(k);
+            }
+        } catch (e) { /* storage blocked: _infoStore has the rows */ }
+        var store = this._infoStore;
+        Object.keys(store).forEach(function (k) { found[k] = store[k]; });
+
+        var rows = Object.keys(found).sort().map(function (k) { return JSON.parse(found[k]); });
+        return Promise.resolve({
+            is_error: false,
+            rows: rows.filter(function (r) {
+                return r.table === f.table &&
+                    (f.recordId === undefined || r.recordId === f.recordId) &&
+                    (f.group === undefined || r.group === f.group) &&
+                    (f.channel === undefined || r.channel.toLowerCase() === f.channel.toLowerCase());
+            })
+        });
+    };
+
+    DemoAdapter.prototype.deletePluginInfoAsync = function (json) {
+        var key = _demoInfoKey(JSON.parse(json));
+        delete this._infoStore[key];
+        try { localStorage.removeItem(key); } catch (e) { /* ignore */ }
+        return Promise.resolve({ is_error: false });
+    };
+
     // UI — same browser-native as WebAdapter
     DemoAdapter.prototype.dialogStatus = WebAdapter.prototype.dialogStatus;
     DemoAdapter.prototype.pbUpdate = WebAdapter.prototype.pbUpdate;
@@ -1728,6 +1945,18 @@
         enumerable: true
     });
 
+    /**
+     * Whether FB.savePluginInfoAsync, getPluginInfoAsync and deletePluginInfoAsync
+     * work here: a CloudPages build that has them, or demo mode.
+     */
+    Object.defineProperty(FB, 'hasPluginInfo', {
+        get: function () {
+            _ensureInit();
+            return !!_adapter.hasPluginInfo && _adapter.hasPluginInfo();
+        },
+        enumerable: true
+    });
+
     // ── Configuration ──
 
     /**
@@ -1742,6 +1971,7 @@
      * @param {string} [opts.progressElement='#fb-progress'] - CSS selector for progress element.
      * @param {string} [opts.onPlatformOnly='warn'] - 'warn'|'silent'|'throw'
      * @param {number} [opts.requestTimeout=30000] - Timeout in ms for web requests.
+     * @param {string} [opts.pageSlug] - This page's name, e.g. 'qc-checklists'. Required by FB.*PluginInfoAsync.
      * @param {string} [opts.serverTimeZone] - IANA zone FB.getServer* report outside JXBrowser.
      */
     FB.configure = function (opts) {
@@ -2074,6 +2304,96 @@
             return Promise.resolve().then(function () { return _adapter.deletePluginData(group); });
         }
         return _adapter.deletePluginDataAsync(group);
+    };
+
+    // ═══════════════════════════════════════════════════════════════
+    // Plugin Info — JSON kept against a Fishbowl record. Async only.
+    // ═══════════════════════════════════════════════════════════════
+
+    /** Run fn(adapter), turning both a missing bridge and a refused row into a rejection. */
+    function _pluginInfoCall(method, fn) {
+        try {
+            _ensureInit();
+            if (!FB.hasPluginInfo) {
+                throw new PlatformError(method, FB.environment, 'FB.' + method + '() ' + (FB.isJXBrowser
+                    ? 'needs a CloudPages build with plugin info support. Check FB.hasPluginInfo before calling it.'
+                    : 'is not available in "' + FB.environment + '" mode.'));
+            }
+            return fn(_adapter);
+        } catch (e) {
+            return Promise.reject(e);
+        }
+    }
+
+    /**
+     * Save JSON against Fishbowl records. A row with the same table, recordId,
+     * group and channel is replaced. JXBrowser (needs FB.hasPluginInfo) and demo.
+     *
+     * Every row is checked before any is sent. Over 500 rows go in batches, in
+     * order, stopping at the first failure; rows in earlier batches stay saved,
+     * and err.savedCount says how many.
+     *
+     * @param {object|object[]} rows - {table, recordId, channel, info, group=0}.
+     *     table is Fishbowl's case-sensitive name ('WO', 'Part'); channel starts
+     *     with FB.configure's pageSlug and a colon; info is any JSON but null.
+     * @returns {Promise<boolean>} true. Rejects with ApiError.
+     */
+    FB.savePluginInfoAsync = function (rows) {
+        return _pluginInfoCall('savePluginInfoAsync', function (adapter) {
+            var list = _pluginInfoRows(rows);
+
+            function failed(e, start) {
+                // The plugin numbers rows within the batch; the page knows its own list.
+                var msg = e.message.replace(/^Row (\d+):/, function (m, n) { return 'Row ' + (start + Number(n)) + ':'; });
+                if (start) msg += ' (the first ' + start + ' of ' + list.length + ' rows were saved)';
+                var err = new ApiError(msg);
+                err.savedCount = start;
+                throw err;
+            }
+            function next(start) {
+                if (start >= list.length) return true;
+                var batch = list.slice(start, start + PLUGIN_INFO_MAX_ROWS);
+                return adapter.savePluginInfoAsync(JSON.stringify(batch))
+                    .then(_pluginInfoAnswer)
+                    .then(function () { return next(start + batch.length); },
+                          function (e) { return failed(e, start); });
+            }
+            return Promise.resolve(next(0));
+        });
+    };
+
+    /**
+     * Read this page's rows. Rows saved by other pages are left out; read those
+     * with SQL on plugininfo. JXBrowser (needs FB.hasPluginInfo) and demo.
+     * @param {object} filter - {table, recordId?, group?, channel?}. Without a
+     *     group, rows from every group are returned.
+     * @returns {Promise<object[]>} [{table, recordId, group, channel, info}]. Rejects with ApiError.
+     */
+    FB.getPluginInfoAsync = function (filter) {
+        return _pluginInfoCall('getPluginInfoAsync', function (adapter) {
+            var prefix = _pluginInfoPrefix();
+            var f = _pluginInfoRow(_pluginInfoCopy(filter), prefix, 'get');
+            return adapter.getPluginInfoAsync(JSON.stringify(f)).then(function (raw) {
+                return (_pluginInfoAnswer(raw).rows || []).filter(function (r) {
+                    return _pluginInfoOwns(prefix, r.channel);
+                });
+            });
+        });
+    };
+
+    /**
+     * Delete one row. Succeeds when the row doesn't exist.
+     * JXBrowser (needs FB.hasPluginInfo) and demo.
+     * @param {object} filter - {table, recordId, channel, group=0}.
+     * @returns {Promise<boolean>} true. Rejects with ApiError.
+     */
+    FB.deletePluginInfoAsync = function (filter) {
+        return _pluginInfoCall('deletePluginInfoAsync', function (adapter) {
+            var f = _pluginInfoRow(_pluginInfoCopy(filter), _pluginInfoPrefix(), 'delete');
+            return adapter.deletePluginInfoAsync(JSON.stringify(f))
+                .then(_pluginInfoAnswer)
+                .then(function () { return true; });
+        });
     };
 
     // ═══════════════════════════════════════════════════════════════
@@ -2572,6 +2892,8 @@
             // Plugin Data
             'getPluginData', 'savePluginData', 'deletePluginData',
             'getPluginDataAsync', 'savePluginDataAsync', 'deletePluginDataAsync',
+            // Plugin Info (see FB.hasPluginInfo)
+            'getPluginInfoAsync', 'savePluginInfoAsync', 'deletePluginInfoAsync',
             // UI
             'setStatus', 'setProgress', 'closeDialog', 'showStatusBar', 'toggleFullscreen',
             'saveFile', 'getResourceFileAsync', 'getResourceFileBase64Async',
@@ -2630,6 +2952,13 @@
                     available = false;
                     note = ' (needs a CloudPages build with server time support)';
                 }
+            }
+
+            if (/PluginInfoAsync$/.test(name) && !FB.hasPluginInfo) {
+                available = false;
+                note = _environment === 'jxbrowser'
+                    ? ' (needs a CloudPages build with plugin info support)'
+                    : ' (JXBrowser and demo only)';
             }
 
             if (platformOnly.indexOf(name) >= 0 && _environment !== 'jxbrowser') {
