@@ -37,7 +37,7 @@ The Fishbowl **BI Script / BI Report** module doesn't expose a `fb_client` objec
 
 ```
 fb/
-├── fb.js                          # Main library (v1.0.0, ~1960 lines)
+├── fb.js                          # Main library
 └── README.md                      # ← You are here
 ```
 
@@ -117,7 +117,7 @@ Call `FB.configure(opts)` before any data methods. All options are optional.
 
 | Property | Type | Description |
 |---|---|---|
-| `FB.version` | `string` | Library version (`'1.0.0'`) |
+| `FB.version` | `string` | Always `'1.0.0'`, in every release. The release version is in the `@version` line at the top of `fb.js` |
 | `FB.environment` | `string` | Detected environment: `'jxbrowser'`, `'web'`, or `'demo'` |
 | `FB.isJXBrowser` | `boolean` | `true` if running in JXBrowser |
 | `FB.isWeb` | `boolean` | `true` if running in web mode |
