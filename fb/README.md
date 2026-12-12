@@ -117,7 +117,7 @@ Call `FB.configure(opts)` before any data methods. All options are optional.
 
 | Property | Type | Description |
 |---|---|---|
-| `FB.version` | `string` | Always `'1.0.0'`, in every release. The release version is in the `@version` line at the top of `fb.js` |
+| `FB.version` | `string` | The release version, e.g. `'2027.01.15.16'`, the same as the `@version` line in the file. `'0.0.0-dev'` when run from source. Releases up to 2026.12.12.14 always say `'1.0.0'` |
 | `FB.environment` | `string` | Detected environment: `'jxbrowser'`, `'web'`, or `'demo'` |
 | `FB.isJXBrowser` | `boolean` | `true` if running in JXBrowser |
 | `FB.isWeb` | `boolean` | `true` if running in web mode |

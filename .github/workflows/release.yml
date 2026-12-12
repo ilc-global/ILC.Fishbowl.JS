@@ -1,7 +1,8 @@
 name: Build Release
 
 # The release version is generated HERE and stamped into the artifacts. It is never
-# stored in the repo: source files carry `@version 0.0.0-dev` and nobody hand-edits it.
+# stored in the repo: source files carry 0.0.0-dev (the `@version` header, and FB.version in
+# fb.js) and nobody hand-edits it.
 # That removes the class of bug where the tag and the file disagreed about what a
 # release was.
 
@@ -48,6 +49,13 @@ jobs:
             fi
             echo "stamped $(basename "$f") -> ${VERSION}"
           done
+          # FB.version is what a running page sees, so check it by running the file.
+          sed -i -E "s/^([[:space:]]+version: ')[^']*(',)$/\1${VERSION}\2/" dist/fb.js
+          RUNTIME=$(node -p "require('./dist/fb.js').version")
+          if [ "$RUNTIME" != "$VERSION" ]; then
+            echo "::error file=dist/fb.js::FB.version is '${RUNTIME}', expected '${VERSION}'"
+            exit 1
+          fi
           if grep -rn "0.0.0-dev" dist/; then
             echo "::error::a dist file still carries the 0.0.0-dev placeholder"
             exit 1

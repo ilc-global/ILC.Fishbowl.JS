@@ -1876,7 +1876,8 @@
     // ── The FB object ──────────────────────────────────────────────
 
     var FB = {
-        version: '1.0.0',
+        /** The release version. The release build fills it in; don't edit it here. */
+        version: '0.0.0-dev',
 
         /** Error constructors exposed on FB for instanceof checks. */
         FBError: FBError,
