@@ -71,7 +71,7 @@ No configuration needed — `fb.js` auto-detects `window.fb_client`:
         }
     });
 
-    FB.queryAsync("MyQuery").then(function (rows) {
+    FB.queryAsync("SELECT * FROM MyQuery").then(function (rows) {
         console.log(rows);  // [{ id: 1, name: "Example" }]
     });
 </script>
@@ -375,6 +375,12 @@ FBError
 ```
 
 Async methods throw on errors. Sync methods return the raw `{is_error, error_msg}` object.
+
+### Queries Fishbowl refuses
+
+A query must begin with `SELECT`. White space may come before it. A comment, `WITH`, `SHOW` or `(` may not. In JXBrowser and demo mode, `fb.js` refuses such a query before it is sent: the async methods reject with a `QueryError`, and the sync methods return `{is_error, error_msg}`. In demo mode this means a bare key from `demoData.queries` is refused too: name the key inside a `SELECT`, or give the query's `<script>` tag that id.
+
+The check is the one Fishbowl's server makes (`DataExportFpo.validateSQL`, the same from 2025.11 to 2026.12). Left to Fishbowl, the client shows an error box and the page gets no answer. Web mode and BI Script do not use that server method and are not checked.
 
 ```javascript
 // Async — errors are thrown (use try/catch or .catch())

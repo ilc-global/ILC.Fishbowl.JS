@@ -349,6 +349,21 @@ tr:last-child td { border-bottom: none; }
         assertEqual(rows[0].Filter, "active");
     });
 
+    test("FB.query() refuses what Fishbowl refuses, without calling the bridge", function () {
+        var calls = 0, real = window.fb_client.runQuery;
+        window.fb_client.runQuery = function () { calls++; return real.apply(this, arguments); };
+        try {
+            ["-- note\nSELECT 1", "WITH a AS (SELECT 1) SELECT 1", ""].forEach(function (q) {
+                var res = FB.query(q);
+                assertEqual(res.is_error, true);
+                assertEqual(/^Queries /.test(res.error_msg), true);
+            });
+            assertEqual(calls, 0);
+            assertEqual(FB.query("\n  select * from Part").length, 2);
+            assertEqual(calls, 1);
+        } finally { window.fb_client.runQuery = real; }
+    });
+
     test("FB.restApi() returns parsed response", function () {
         var res = FB.restApi("GET", "/api/part");
         assertEqual(res.http_code, "200");
@@ -876,6 +891,17 @@ tr:last-child td { border-bottom: none; }
         }, function (e) {
             window.fb_client.runQueryParametersAsync = original;
             throw e;
+        });
+    });
+
+    testAsync("a query Fishbowl refuses rejects at once, and never reaches the bridge", function () {
+        window.fb_client.__asyncCalls = [];
+        return FB.queryAsync("-- note\nSELECT 1").then(function () {
+            throw new Error("should have rejected");
+        }, function (err) {
+            assertEqual(err instanceof FB.QueryError, true);
+            assertEqual(/must start with 'SELECT'/.test(err.message), true);
+            assertEqual(window.fb_client.__asyncCalls, []);
         });
     });
 

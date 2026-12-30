@@ -1,6 +1,6 @@
 # fb.js Test Suite
 
-180 tests across 3 test pages covering JXBrowser, Demo, and Web adapters.
+201 tests across 3 test pages covering JXBrowser, Demo, and Web adapters.
 
 ## Running Tests
 
@@ -9,9 +9,9 @@
 Requires Node.js and Puppeteer (`npm install puppeteer`).
 
 ```bash
-node run-tests.js              # run all 180 tests
-node run-tests.js compat       # run test-compat.html only (101 tests)
-node run-tests.js demo         # run test-demo.html only (46 tests)
+node run-tests.js              # run all 201 tests
+node run-tests.js compat       # run test-compat.html only (103 tests)
+node run-tests.js demo         # run test-demo.html only (65 tests)
 node run-tests.js web          # run test-web.html only (33 tests)
 ```
 
@@ -27,7 +27,7 @@ Open HTML files directly for interactive debugging:
 
 ## Test Pages
 
-### test-compat.html — 101 tests
+### test-compat.html — 103 tests
 
 Tests the JXBrowserAdapter using a fake `window.fb_client` object. Covers:
 
@@ -43,7 +43,7 @@ Tests the JXBrowserAdapter using a fake `window.fb_client` object. Covers:
 - Plugin info: the refusals in the plugin's `PluginInfoStoreTest.java`, batches of 500, a failed batch, other pages' rows left out, older build rejects
 - `FB.compat()` globals: `fb_query`, `setStatus`, `setProgress`, `getSQL`
 
-### test-demo.html — 46 tests
+### test-demo.html — 65 tests
 
 Tests the DemoAdapter with inline demo data. Covers:
 
@@ -52,6 +52,7 @@ Tests the DemoAdapter with inline demo data. Covers:
 - User & context async getters
 - Plugin data CRUD: `savePluginDataAsync`, `getPluginDataAsync`, `deletePluginDataAsync`
 - Plugin info CRUD, with the same refusals as the plugin
+- Queries Fishbowl refuses: a leading comment, `WITH`, a bare key, and others
 - Query matching logic: script tag ID → exact key → substring → empty array
 - UI methods in demo mode
 

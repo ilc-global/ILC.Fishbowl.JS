@@ -159,8 +159,8 @@ progress { width: 200px; }
     // Async Data Methods
     // ═══════════════════════════════════════════════════════════════
 
-    test("FB.queryAsync() — exact key match", function () {
-        return FB.queryAsync("SalesByTerritory").then(function (rows) {
+    test("FB.queryAsync() — key named in the query", function () {
+        return FB.queryAsync("SELECT * FROM SalesByTerritory").then(function (rows) {
             assertEqual(Array.isArray(rows), true);
             assertEqual(rows.length, 4);
             assertEqual(rows[0].State, "CA");
@@ -176,6 +176,29 @@ progress { width: 200px; }
         });
     });
 
+    // The rule is Fishbowl's own: DataExportFpo.validateSQL. Fishbowl refuses
+    // these in the client, so demo mode refuses them too.
+    [["a comment first", "-- note\nSELECT * FROM PartList"], ["a block comment first", "/* note */ SELECT * FROM PartList"],
+     ["WITH", "WITH a AS (SELECT 1) SELECT * FROM a"], ["a bracket first", "(SELECT 1)"], ["SHOW", "SHOW TABLES"],
+     ["a bare demo key", "PartList"], ["a no-break space first", "\u00a0SELECT 1"], ["an empty query", ""], ["no query", undefined]
+    ].forEach(function (c) {
+        ["queryAsync", "queryRawAsync"].forEach(function (method) {
+            test("FB." + method + "() refuses " + c[0], function () {
+                return FB[method](c[1]).then(function () { throw new Error("should have rejected"); }, function (e) {
+                    assertEqual(e.name, "QueryError");
+                    assertTrue(/^Queries (must start with 'SELECT'|cannot be empty)/.test(e.message), e.message);
+                });
+            });
+        });
+    });
+
+    test("FB.queryAsync() accepts what Fishbowl accepts", function () {
+        return Promise.all(["select * from PartList", "\r\n\t SELECT * FROM PartList", "SELECT /* note */ * FROM PartList -- end", "SELECT(1) FROM PartList"]
+            .map(function (q) { return FB.queryAsync(q); })).then(function (all) {
+            all.forEach(function (rows) { assertEqual(rows.length, 3); });
+        });
+    });
+
     test("FB.queryAsync() — no match returns empty array", function () {
         return FB.queryAsync("SELECT * FROM NonExistent").then(function (rows) {
             assertEqual(Array.isArray(rows), true);
@@ -184,21 +207,21 @@ progress { width: 200px; }
     });
 
     test("FB.queryAsync() — second query key", function () {
-        return FB.queryAsync("PartList").then(function (rows) {
+        return FB.queryAsync("SELECT * FROM PartList").then(function (rows) {
             assertEqual(rows.length, 3);
             assertEqual(rows[0].PartNum, "P100");
         });
     });
 
     test("FB.queryAsync() — function entry receives params", function () {
-        return FB.queryAsync("FilteredParts", { max_price: 150 }).then(function (rows) {
+        return FB.queryAsync("SELECT * FROM FilteredParts", { max_price: 150 }).then(function (rows) {
             assertEqual(rows.length, 2);
             assertEqual(rows[0].PartNum, "P100");
         });
     });
 
     test("FB.queryAsync() — function entry without params", function () {
-        return FB.queryAsync("FilteredParts").then(function (rows) {
+        return FB.queryAsync("SELECT * FROM FilteredParts").then(function (rows) {
             assertEqual(rows.length, 3);
         });
     });
@@ -496,7 +519,7 @@ progress { width: 200px; }
     });
 
     test("FB.queryRawAsync() returns demo rows like queryAsync", function () {
-        return FB.queryRawAsync("SalesByTerritory").then(function (rows) {
+        return FB.queryRawAsync("SELECT * FROM SalesByTerritory").then(function (rows) {
             assertEqual(rows.length, 4);
             assertEqual(rows[0].State, "CA");
             return rows.length + " rows";

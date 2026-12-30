@@ -263,6 +263,28 @@
     }
 
     /**
+     * The check Fishbowl's server makes on every plugin query, made here first.
+     * Same test as DataExportFpo.validateSQL, unchanged from 2025.11 to 2026.12:
+     * trim, upper-case, startsWith("SELECT"). So a leading comment, WITH, SHOW or
+     * "(" is refused, and nothing after the first word is looked at. Java's
+     * trim() removes characters up to U+0020 only, so a no-break space is refused.
+     *
+     * In the client, Fishbowl opens an error box and the page gets no answer. In
+     * demo mode nothing refused the query at all. The web backend and BI Script
+     * do not go through that server method, so they are left alone.
+     * @param {string} sql
+     * @returns {string|null} The reason Fishbowl would refuse it, or null.
+     */
+    function _refusedQuery(sql) {
+        if (!(_adapter instanceof JXBrowserAdapter) && !(_adapter instanceof DemoAdapter)) return null;
+        var text = (sql === null || sql === undefined) ? '' : String(sql);
+        if (text === '') return 'Queries cannot be empty.';
+        if (/^[\u0000-\u0020]*SELECT/i.test(text)) return null;
+        return "Queries must start with 'SELECT'. 'UPDATE' or 'DELETE' queries are not allowed. "
+            + 'This one starts with: ' + text.trim().slice(0, 40);
+    }
+
+    /**
      * Handle platform-only methods that have no web/demo equivalent.
      * Behavior depends on config.onPlatformOnly: 'warn' | 'silent' | 'throw'.
      * @param {string} method
@@ -2003,6 +2025,8 @@
     FB.query = function (sql, params) {
         _ensureInit();
         _syncGuard('query');
+        var refused = _refusedQuery(sql);
+        if (refused) return { is_error: true, error_msg: refused };
         var raw = _adapter.runQuery(sql, params);
         return _parseAndCheck(raw, false, sql);
     };
@@ -2015,6 +2039,8 @@
      */
     FB.queryAsync = function (sql, params) {
         _ensureInit();
+        var refused = _refusedQuery(sql);
+        if (refused) return Promise.reject(new QueryError(sql, refused));
         return _adapter.runQueryAsync(sql, params).then(function (result) {
             return _parseAndCheck(result, true, sql);
         });
@@ -2032,6 +2058,8 @@
     FB.queryRaw = function (sql, params) {
         _ensureInit();
         _syncGuard('queryRaw');
+        var refused = _refusedQuery(sql);
+        if (refused) return { is_error: true, error_msg: refused };
         var raw = _adapter.runQueryRaw(sql, params);
         return _parseAndCheck(raw, false, sql);
     };
@@ -2044,6 +2072,8 @@
      */
     FB.queryRawAsync = function (sql, params) {
         _ensureInit();
+        var refused = _refusedQuery(sql);
+        if (refused) return Promise.reject(new QueryError(sql, refused));
         var pending;
         try { pending = _adapter.runQueryRawAsync(sql, params); }
         catch (e) { return Promise.reject(e); }
